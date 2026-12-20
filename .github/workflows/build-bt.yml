@@ -9,6 +9,7 @@ on:
     paths:
       - 'kernel/patches/**'
       - 'scripts/build-kernel.sh'
+      - 'kernel/stub/**'
       - '.github/workflows/build-bt.yml'
   workflow_dispatch:
 
@@ -39,6 +40,13 @@ jobs:
           KERNEL_NO_WERROR: '1'
         run: bash scripts/build-kernel.sh
 
+      - name: Build stub modules
+        run: |
+          make -C work/kernel O="$PWD/work/kernel-out" ARCH=arm64 LLVM=1 LLVM_IAS=1 M="$PWD/kernel/stub" modules
+          mkdir -p out/stub
+          cp kernel/stub/btfmstub.ko out/stub/
+          ls -l out/stub
+
       - name: Stage Bluetooth modules
         run: |
           mkdir -p out/bt
@@ -63,6 +71,7 @@ jobs:
             out/Module.symvers
             out/kernel.release
             out/bt/*.ko
+            out/stub/*.ko
             kmi-report.txt
           retention-days: 90
 
@@ -74,4 +83,5 @@ jobs:
           prerelease: true
           files: |
             out/bt/*.ko
+            out/stub/*.ko
             kmi-report.txt
