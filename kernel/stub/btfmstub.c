@@ -18,14 +18,8 @@
 #include <linux/platform_device.h>
 #include <sound/soc.h>
 
-static int btfmstub_dai_probe(struct snd_soc_dai *dai)
-{
-	return 0;
-}
-
 #define BTFM_DAI(n) { \
 	.name = n, \
-	.probe = btfmstub_dai_probe, \
 	.playback = { \
 		.stream_name = n " Playback", \
 		.channels_min = 1, \
