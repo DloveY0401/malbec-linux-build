@@ -22,6 +22,9 @@ on:
       - 'scripts/**'
       - '.github/workflows/build-kernel.yml'
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-24.04
