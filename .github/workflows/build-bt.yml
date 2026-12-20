@@ -1,0 +1,77 @@
+name: Build malbec BT modules
+
+# Builds the GKI kernel with the Bluetooth patches applied (hci_qca/btqca for
+# the WCN7750 over the UART line discipline) and publishes the built
+# bluetooth/btbcm/btqca/hci_uart modules for the tablet.
+
+on:
+  push:
+    paths:
+      - 'kernel/patches/**'
+      - 'scripts/build-kernel.sh'
+      - '.github/workflows/build-bt.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            build-essential bc bison flex libelf-dev libssl-dev \
+            cpio gzip zstd liblz4-tool rsync erofs-utils \
+            git curl python3 device-tree-compiler \
+            clang lld llvm dwarves
+
+      - name: Prepare stock KMI baseline
+        run: echo "STOCK_BASELINE=$PWD/vendor-stock/kmi-baseline.json" >> "$GITHUB_ENV"
+
+      - name: Build kernel
+        env:
+          KERNEL_NO_WERROR: '1'
+        run: bash scripts/build-kernel.sh
+
+      - name: Stage Bluetooth modules
+        run: |
+          mkdir -p out/bt
+          for m in bluetooth btbcm btqca hci_uart; do
+            f=$(find work/kernel-stage/lib/modules -name "$m.ko" | head -1)
+            [ -n "$f" ] || { echo "::error::missing $m.ko"; exit 1; }
+            cp "$f" out/bt/
+          done
+          ls -l out/bt
+
+      - name: Verify KMI
+        run: |
+          set -o pipefail
+          python3 scripts/check-kmi.py out/Module.symvers work/kernel-stage/lib/modules "$STOCK_BASELINE" | tee kmi-report.txt
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: malbec-bt
+          path: |
+            out/Image
+            out/Module.symvers
+            out/kernel.release
+            out/bt/*.ko
+            kmi-report.txt
+          retention-days: 90
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: bt-build-${{ github.run_number }}
+          name: malbec BT build ${{ github.run_number }}
+          prerelease: true
+          files: |
+            out/bt/*.ko
+            kmi-report.txt

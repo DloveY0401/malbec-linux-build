@@ -13,6 +13,18 @@ if [ ! -d "$SRC/.git" ]; then
     git clone --depth 1 --branch "$KERNEL_BRANCH" "$KERNEL_REPO" "$SRC"
 fi
 
+# Bluetooth patches for the WCN7750 combo chip (Qualcomm "Orne" BT core driven
+# over a plain UART line discipline, plus the NVM device address / no-sleep
+# options). Same patches as arch-xiaomi-pad8. Applied once.
+for p in "$TOP"/kernel/patches/*.patch; do
+    if git -C "$SRC" apply --check "$p" 2>/dev/null; then
+        git -C "$SRC" apply "$p"
+        echo "applied $(basename "$p")"
+    elif ! git -C "$SRC" apply --check -R "$p" 2>/dev/null; then
+        echo "kernel patch does not apply: $p" >&2; exit 1
+    fi
+done
+
 # Toolchain: use Google's pinned clang only if it was already unpacked into
 # $WORK; otherwise use the distro clang/lld/llvm installed by the workflow
 # (Ubuntu 24.04 ships clang-18, the r522817 generation that Android 15 GKI
