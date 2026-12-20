@@ -1,0 +1,1 @@
+checked 622 stock modules (35983 CRCs) against 16734 exported symbols: OK

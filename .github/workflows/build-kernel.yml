@@ -1,0 +1,115 @@
+name: Build malbec Linux kernel + verify KMI
+
+# Builds a GKI kernel for Lenovo TB376FC (malbec, SM8735P) on GitHub Actions,
+# then verifies offline that the stock vendor modules can actually load it.
+# No device required. Result: a KMI-verified kernel Image + Module.symvers.
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_branch:
+        description: 'GKI tag to build (leave empty to use config.sh default)'
+        required: false
+        default: ''
+      stock_asset_url:
+        description: 'Optional direct URL to vendor_dlkm.img (ext4/erofs) to regenerate the baseline'
+        required: false
+        default: ''
+  push:
+    paths:
+      - 'config.sh'
+      - 'kernel/**'
+      - 'scripts/**'
+      - '.github/workflows/build-kernel.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            build-essential bc bison flex libelf-dev libssl-dev \
+            cpio gzip zstd liblz4-tool rsync erofs-utils \
+            git curl python3 device-tree-compiler \
+            clang lld llvm dwarves
+
+      - name: Verify kernel tag (commit a8edae281283 -> android15-6.6-2026-04_r21)
+        run: |
+          chmod +x scripts/*.sh
+          bash scripts/find-tag.sh a8edae281283 | tee tag-candidates.txt
+          # If a branch was supplied via workflow_dispatch, override config.
+          if [ -n "${{ github.event.inputs.kernel_branch }}" ]; then
+            echo "KERNEL_BRANCH=${{ github.event.inputs.kernel_branch }}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Prepare stock KMI baseline
+        env:
+          STOCK_URL: ${{ github.event.inputs.stock_asset_url }}
+        run: |
+          if [ -n "$STOCK_URL" ]; then
+            # Optional: download a vendor_dlkm.img, extract modules, regenerate
+            # the text baseline. Handles ext4 (pure Python) and erofs (fsck).
+            curl -fL "$STOCK_URL" -o vendor-stock/vendor_dlkm.img
+            bash scripts/extract-stock.sh vendor-stock/vendor_dlkm.img
+            python3 scripts/dump-baseline.py vendor-stock/modules vendor-stock/kmi-baseline.json
+          elif [ -f vendor-stock/kmi-baseline.json ]; then
+            echo "using committed text baseline vendor-stock/kmi-baseline.json"
+          else
+            echo "::error::No kmi-baseline.json. Provide stock_asset_url or commit the baseline."
+            exit 1
+          fi
+          echo "STOCK_BASELINE=$PWD/vendor-stock/kmi-baseline.json" >> "$GITHUB_ENV"
+
+      - name: Build kernel
+        env:
+          KERNEL_NO_WERROR: '1'
+        run: bash scripts/build-kernel.sh
+
+      - name: Verify KMI (offline CRC + vermagic check)
+        run: |
+          # pipefail: `| tee` must not mask a non-zero exit from check-kmi.py
+          set -o pipefail
+          python3 scripts/check-kmi.py \
+            out/Module.symvers \
+            work/kernel-stage/lib/modules \
+            "$STOCK_BASELINE" \
+            | tee kmi-report.txt
+
+      - name: Upload KMI report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kmi-report
+          path: kmi-report.txt
+
+      - name: Upload kernel artifacts (only if KMI passed)
+        uses: actions/upload-artifact@v4
+        with:
+          name: malbec-kernel
+          path: |
+            out/Image
+            out/Module.symvers
+            out/kernel.config
+            out/kernel.release
+          retention-days: 90
+
+      - name: Publish Release with kernel artifacts (only if KMI passed)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: kernel-build-${{ github.run_number }}
+          name: malbec GKI kernel build ${{ github.run_number }}
+          body: |
+            GKI kernel built from `android15-6.6-2026-04_r21` (stock commit `a8edae281283`).
+            KMI check result is in `kmi-report.txt`. Kernel release is in `kernel.release`.
+          prerelease: true
+          files: |
+            out/Image
+            out/Module.symvers
+            out/kernel.config
+            out/kernel.release
+            kmi-report.txt
